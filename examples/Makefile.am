@@ -1,6 +1,7 @@
 ## Makefile.am - template for generating Makefile via Automake
 ##
-## Copyright (C) 2006-2013 Free Software Foundation, Inc.
+## Copyright (C) 2006-2014, 2016-2017, 2020-2026 Free Software
+## Foundation, Inc.
 ##
 ## This file is part of GNU M4.
 ##
@@ -15,11 +16,12 @@
 ## GNU General Public License for more details.
 ##
 ## You should have received a copy of the GNU General Public License
-## along with this program.  If not, see <http://www.gnu.org/licenses/>.
+## along with this program.  If not, see <https://www.gnu.org/licenses/>.
 ##
 ## This file written by Eric Blake <ebb9@byu.net>
 
 EXTRA_DIST =\
+barem4.m4 \
 capitalize.m4 \
 capitalize2.m4 \
 comments.m4 \
@@ -58,6 +60,7 @@ stack.m4 \
 stack_sep.m4 \
 sync-lines.m4 \
 sysv-args.m4 \
+testbarem4.m4 \
 trace.m4 \
 translit.m4 \
 undivert.incl \

@@ -1,6 +1,7 @@
 /* GNU m4 -- A simple macro processor
 
-   Copyright (C) 1989-1994, 2004-2013 Free Software Foundation, Inc.
+   Copyright (C) 1989-1994, 2004-2014, 2016-2017, 2020-2026 Free
+   Software Foundation, Inc.
 
    This file is part of GNU M4.
 
@@ -15,7 +16,7 @@
    GNU General Public License for more details.
 
    You should have received a copy of the GNU General Public License
-   along with this program.  If not, see <http://www.gnu.org/licenses/>.
+   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 /* We use <config.h> instead of "config.h" so that a compilation
@@ -25,30 +26,34 @@
 #include <config.h>
 
 #include <assert.h>
-#include <ctype.h>
+#include <c-ctype.h>
 #include <errno.h>
+#include <error.h>
 #include <limits.h>
+#include <locale.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include "attribute.h"
 #include "binary-io.h"
 #include "clean-temp.h"
 #include "cloexec.h"
 #include "close-stream.h"
 #include "closein.h"
 #include "dirname.h"
-#include "error.h"
 #include "exitfail.h"
 #include "filenamecat.h"
+#include "intprops.h"
 #include "obstack.h"
 #include "stdio--.h"
 #include "stdlib--.h"
 #include "unistd--.h"
-#include "verror.h"
+#include "verify.h"
 #include "xalloc.h"
+#include "xmemdup0.h"
 #include "xprintf.h"
 #include "xvasprintf.h"
 
@@ -77,16 +82,25 @@
 /* Used for version mismatch, when -R detects a frozen file it can't parse.  */
 #define EXIT_MISMATCH 63
 
-/* No-op, for future gettext compatibility.  */
-#define _(ARG) ARG
+/* NLS.  */
+
+#include "gettext.h"
+#if ! ENABLE_NLS
+# undef textdomain
+# define textdomain(Domainname) /* empty */
+# undef bindtextdomain
+# define bindtextdomain(Domainname, Dirname)    /* empty */
+#endif
+
+#define _(msgid) gettext (msgid)
 
 /* Various declarations.  */
 
 struct string
-  {
-    char *string;               /* characters of the string */
-    size_t length;              /* length of the string */
-  };
+{
+  char *string;                 /* characters of the string */
+  size_t length;                /* length of the string */
+};
 typedef struct string STRING;
 
 /* Memory allocation.  */
@@ -100,38 +114,24 @@ typedef void builtin_func (struct obstack *, int, token_data **);
 /* Gnulib's stdbool doesn't work with bool bitfields.  For nicer
    debugging, use bool when we know it works, but use the more
    portable unsigned int elsewhere.  */
-#if __GNUC__ > 2
+#if _GL_GNUC_PREREQ (2, 0)
 typedef bool bool_bitfield;
 #else
 typedef unsigned int bool_bitfield;
 #endif /* ! __GNUC__ */
-
-/* Take advantage of GNU C compiler source level optimization hints,
-   using portable macros.  */
-#if __GNUC__ > 2 || (__GNUC__ == 2 && __GNUC_MINOR__ > 6)
-# define M4_GNUC_ATTRIBUTE(args)        __attribute__ (args)
-#else
-# define M4_GNUC_ATTRIBUTE(args)
-#endif  /* __GNUC__ */
-
-#define M4_GNUC_UNUSED          M4_GNUC_ATTRIBUTE ((__unused__))
-#define M4_GNUC_PRINTF(fmt, arg)                        \
-  M4_GNUC_ATTRIBUTE ((__format__ (__printf__, fmt, arg)))
-#define M4_GNUC_NORETURN        M4_GNUC_ATTRIBUTE ((__noreturn__))
-#define M4_GNUC_PURE            M4_GNUC_ATTRIBUTE ((__pure__))
 
 /* File: m4.c  --- global definitions.  */
 
 /* Option flags.  */
-extern int sync_output;                 /* -s */
-extern int debug_level;                 /* -d */
-extern size_t hash_table_size;          /* -H */
-extern int no_gnu_extensions;           /* -G */
-extern int prefix_all_builtins;         /* -P */
+extern int sync_output;         /* -s */
+extern int debug_level;         /* -d */
+extern size_t hash_table_size;  /* -H */
+extern int no_gnu_extensions;   /* -G */
+extern int prefix_all_builtins; /* -P */
 extern int max_debug_argument_length;   /* -l */
-extern int suppress_warnings;           /* -Q */
-extern int warning_status;              /* -E */
-extern int nesting_limit;               /* -L */
+extern int suppress_warnings;   /* -Q */
+extern int warning_status;      /* -E */
+extern int nesting_limit;       /* -L */
 #ifdef ENABLE_CHANGEWORD
 extern const char *user_word_regexp;    /* -W */
 #endif
@@ -139,14 +139,23 @@ extern const char *user_word_regexp;    /* -W */
 /* Error handling.  */
 extern int retcode;
 
-extern void m4_error (int, int, const char *, ...) M4_GNUC_PRINTF(3, 4);
-extern void m4_error_at_line (int, int, const char *, int,
-                              const char *, ...) M4_GNUC_PRINTF(5, 6);
+
+/* *INDENT-OFF* */
+extern void m4_error (int, int, const char *, ...)
+  ATTRIBUTE_COLD ATTRIBUTE_FORMAT ((__printf__, 3, 4));
+extern void m4_error_at_line (int, int, const char *, int, const char *, ...)
+  ATTRIBUTE_COLD ATTRIBUTE_FORMAT ((__printf__, 5, 6));
+extern _Noreturn void m4_failure (int, const char *, ...)
+  ATTRIBUTE_FORMAT ((__printf__, 2, 3));
+extern _Noreturn void m4_failure_at_line (int, const char *, int,
+                                          const char *, ...)
+  ATTRIBUTE_FORMAT ((__printf__, 4, 5));
+/* *INDENT-ON* */
 
 #define M4ERROR(Arglist) (m4_error Arglist)
 #define M4ERROR_AT_LINE(Arglist) (m4_error_at_line Arglist)
-
 
+
 /* File: debug.c  --- debugging and tracing function.  */
 
 extern FILE *debug;
@@ -267,22 +276,28 @@ enum token_data_type
 struct token_data
 {
   enum token_data_type type;
+  /* Several places in the code only work with tokens no larger than
+     2G.  Although len only matters for a text token, putting it here
+     instead of in the union allows struct token_data to be
+     smaller.  */
+  int len;
   union
+  {
+    struct
     {
-      struct
-        {
-          char *text;
+      char *text;
 #ifdef ENABLE_CHANGEWORD
-          char *original_text;
+      char *original_text;
 #endif
-        }
-      u_t;
-      builtin_func *func;
     }
+    u_t;
+    builtin_func *func;
+  }
   u;
 };
 
 #define TOKEN_DATA_TYPE(Td)             ((Td)->type)
+#define TOKEN_DATA_LEN(Td)              ((Td)->len)
 #define TOKEN_DATA_TEXT(Td)             ((Td)->u.u_t.text)
 #ifdef ENABLE_CHANGEWORD
 # define TOKEN_DATA_ORIG_TEXT(Td)       ((Td)->u.u_t.original_text)
@@ -354,41 +369,42 @@ enum symbol_lookup
 /* Symbol table entry.  */
 struct symbol
 {
-  struct symbol *next;
-  bool_bitfield traced : 1;
-  bool_bitfield shadowed : 1;
-  bool_bitfield macro_args : 1;
-  bool_bitfield blind_no_args : 1;
-  bool_bitfield deleted : 1;
+  struct symbol *stack;         /* pushdef stack */
+  struct symbol *next;          /* hash bucket chain */
+  bool_bitfield traced:1;
+  bool_bitfield macro_args:1;
+  bool_bitfield blind_no_args:1;
+  bool_bitfield deleted:1;
   int pending_expansions;
 
+  size_t hash;
   char *name;
+  int namelen;
   token_data data;
 };
 
-#define SYMBOL_NEXT(S)          ((S)->next)
+#define SYMBOL_STACK(S)         ((S)->stack)
 #define SYMBOL_TRACED(S)        ((S)->traced)
-#define SYMBOL_SHADOWED(S)      ((S)->shadowed)
 #define SYMBOL_MACRO_ARGS(S)    ((S)->macro_args)
 #define SYMBOL_BLIND_NO_ARGS(S) ((S)->blind_no_args)
 #define SYMBOL_DELETED(S)       ((S)->deleted)
 #define SYMBOL_PENDING_EXPANSIONS(S) ((S)->pending_expansions)
 #define SYMBOL_NAME(S)          ((S)->name)
+#define SYMBOL_NAME_LEN(S)      ((S)->namelen)
 #define SYMBOL_TYPE(S)          (TOKEN_DATA_TYPE (&(S)->data))
 #define SYMBOL_TEXT(S)          (TOKEN_DATA_TEXT (&(S)->data))
+#define SYMBOL_TEXT_LEN(S)      (TOKEN_DATA_LEN (&(S)->data))
 #define SYMBOL_FUNC(S)          (TOKEN_DATA_FUNC (&(S)->data))
 
 typedef enum symbol_lookup symbol_lookup;
 typedef struct symbol symbol;
 typedef void hack_symbol (symbol *, void *);
 
-#define HASHMAX 509             /* default, overridden by -Hsize */
+#define HASHMAX 65537           /* default, overridden by -Hsize */
 
-extern symbol **symtab;
-
-extern void free_symbol (symbol *sym);
+extern void free_symbol (symbol * sym);
 extern void symtab_init (void);
-extern symbol *lookup_symbol (const char *, symbol_lookup);
+extern symbol *lookup_symbol (const char *, int, symbol_lookup);
 extern void hack_all_symbols (hack_symbol *, void *);
 
 /* File: macro.c  --- macro expansion.  */
@@ -403,9 +419,9 @@ extern void call_macro (symbol *, int, token_data **, struct obstack *);
 struct builtin
 {
   const char *name;
-  bool_bitfield gnu_extension : 1;
-  bool_bitfield groks_macro_args : 1;
-  bool_bitfield blind_if_no_args : 1;
+  bool_bitfield gnu_extension:1;
+  bool_bitfield groks_macro_args:1;
+  bool_bitfield blind_if_no_args:1;
   builtin_func *func;
 };
 
@@ -430,13 +446,20 @@ extern void builtin_init (void);
 extern void define_builtin (const char *, const builtin *, symbol_lookup);
 extern void set_macro_sequence (const char *);
 extern void free_macro_sequence (void);
-extern void define_user_macro (const char *, const char *, symbol_lookup);
+extern void define_user_macro (const char *, int, const char *, size_t,
+                               symbol_lookup);
 extern void undivert_all (void);
-extern void expand_user_macro (struct obstack *, symbol *, int, token_data **);
-extern void m4_placeholder (struct obstack *, int, token_data **);
+extern void expand_user_macro (struct obstack *, symbol *, int,
+                               token_data **);
+
+/* *INDENT-OFF* */
+extern void m4_placeholder (struct obstack *, int, token_data **)
+  ATTRIBUTE_COLD;
+/* *INDENT-ON* */
+
 extern void init_pattern_buffer (struct re_pattern_buffer *,
                                  struct re_registers *);
-extern const char *ntoa (int32_t, int);
+extern const char *ntoa (int32_t, int, const char **);
 
 extern const builtin *find_builtin_by_addr (builtin_func *);
 extern const builtin *find_builtin_by_name (const char *);
@@ -446,7 +469,7 @@ extern const builtin *find_builtin_by_name (const char *);
 extern void include_init (void);
 extern void include_env_init (void);
 extern void add_include_directory (const char *);
-extern FILE *m4_path_search (const char *, char **);
+extern FILE *m4_path_search (const char *, bool, char **);
 
 /* File: eval.c  --- expression evaluation.  */
 
@@ -483,7 +506,11 @@ extern void reload_frozen_state (const char *);
    a bit safer than casting to unsigned char, since it catches some type
    errors that the cast doesn't.  */
 #if HAVE_INLINE
-static inline unsigned char to_uchar (char ch) { return ch; }
+static inline unsigned char
+to_uchar (char ch)
+{
+  return ch;
+}
 #else
 # define to_uchar(C) ((unsigned char) (C))
 #endif

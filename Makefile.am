@@ -1,6 +1,7 @@
 ## Makefile.am - template for generating Makefile via Automake
 ##
-## Copyright (C) 2000-2001, 2003-2013 Free Software Foundation, Inc.
+## Copyright (C) 2000-2001, 2003-2014, 2016-2017, 2020-2026 Free
+## Software Foundation, Inc.
 ##
 ## This file is part of GNU M4.
 ##
@@ -15,14 +16,14 @@
 ## GNU General Public License for more details.
 ##
 ## You should have received a copy of the GNU General Public License
-## along with this program.  If not, see <http://www.gnu.org/licenses/>.
+## along with this program.  If not, see <https://www.gnu.org/licenses/>.
 ##
 ## Written by Gary V. Vaughan <gary@gnu.org>
 
-SUBDIRS = . examples lib src doc checks tests
+SUBDIRS = . examples lib src doc checks po tests
 
 EXTRA_DIST = bootstrap c-boxes.el cfg.mk maint.mk \
-	.prev-version .version m4/gnulib-cache.m4
+	.prev-version .version m4/gnulib-cache.m4 ChangeLog-2014
 DISTCLEANFILES = stamp-h
 ## maintainer-clean should remove as much as possible that ./bootstrap can
 ## recreate.  In the m4 directory, keep only gnulib-cache.m4.
@@ -34,14 +35,49 @@ MAINTAINERCLEANFILES = INSTALL Makefile.in aclocal.m4 \
 ACLOCAL_AMFLAGS = -I m4
 ## Enough users install GNU M4 as gm4 that we make sure 'make installcheck'
 ## will handle that, prior to making a release.
-DISTCHECK_CONFIGURE_FLAGS = --enable-changeword --program-prefix=g \
+AM_DISTCHECK_CONFIGURE_FLAGS = --enable-changeword --program-prefix=g \
 	--enable-gcc-warnings --enable-silent-rules --enable-cxx
+
+# Generate the ChangeLog from git history.
+gen_start_date = 2015-01-01
+.PHONY: gen-ChangeLog
+gen-ChangeLog:
+	$(AM_V_GEN)if test -d $(top_srcdir)/.git; then			\
+	  log_fix="$(srcdir)/build-aux/git-log-fix";			\
+	  test -e "$$log_fix"						\
+	    && amend_git_log="--amend=$$log_fix"			\
+	    || amend_git_log=;						\
+	  $(top_srcdir)/build-aux/gitlog-to-changelog $$amend_git_log	\
+	   --since='$(gen_start_date)' > $(distdir)/cl-t		\
+	  && rm -f $(distdir)/ChangeLog					\
+	  && mv $(distdir)/cl-t $(distdir)/ChangeLog;			\
+	fi
+
+# Dummy rule, to pacify automake "gnu" strictness and allow a clean
+# bootstrap.  Creates a dummy ChangeLog (unless one is already present,
+# as might be the case for users of vc-dwim) that will be overridden
+# with a proper one at distribution time.
+$(srcdir)/ChangeLog:
+	@echo dummy > $@
 
 BUILT_SOURCES = $(top_srcdir)/.version
 $(top_srcdir)/.version:
 	echo $(VERSION) > $@-t && mv $@-t $@
 
+# Ensure that the manual page is up-to-date when "make dist" runs.
+BUILT_SOURCES += doc/m4.1
+doc/m4.1: $(top_srcdir)/src/m4.c
+	$(AM_V_GEN)(cd lib && $(MAKE) $(AM_MAKEFLAGS)) \
+	  && (cd src && $(MAKE) $(AM_MAKEFLAGS) m4$(EXEEXT)) \
+	  && (cd doc && $(MAKE) $(AM_MAKEFLAGS) m4.1)
+
+# Ensure that the checks/*[0-9][0-9][0-9].* files exist when "make dist" runs.
+BUILT_SOURCES += checks-files
+.PHONY: checks-files
+checks-files:
+	cd checks && $(MAKE) $(AM_MAKEFLAGS)
+
 # Arrange so that .tarball-version appears only in the distribution
 # tarball, and never in a checked-out repository.
-dist-hook:
-	echo $(VERSION) > $(distdir)/.tarball-version
+dist-hook: gen-ChangeLog
+	$(AM_V_GEN)echo $(VERSION) > $(distdir)/.tarball-version
